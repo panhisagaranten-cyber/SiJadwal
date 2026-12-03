@@ -1,0 +1,6 @@
+{
+  "name": "SiJadwal ZAHA — Jadwal Pembelajaran Terhubung SMP Zainul Hasan 1 Genggong",
+  "description": "Sistem jadwal pembelajaran saling terhubung SMP Zainul Hasan 1 Genggong dengan sinkronisasi real-time antar pengguna, pengingat notifikasi otomatis, dan dukungan mode luring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
