@@ -867,6 +867,9 @@ function renderTeacherAttendancePage(
   const scheduleSummary = computeTeacherScheduleBlocks(state, teacher.code);
   const record = state.teacherAttendance?.[monthKey]?.[teacher.code];
   const marks: Record<string, AttendanceMark> = record?.marks ?? {};
+  const monthlyTotals = computeAttendanceCountsForRows(calendar.rows, marks, periodCols);
+  const totalMarked =
+    monthlyTotals.H + monthlyTotals.T + monthlyTotals.A + monthlyTotals.S + monthlyTotals.I;
 
   // Official Centered Header
   doc.setTextColor(15, 23, 42);
@@ -973,15 +976,15 @@ function renderTeacherAttendancePage(
       const c = weekMeta.counts;
       const fmt = (n: number) => (n > 0 ? String(n) : '');
       cells.push({
-        content: `Terlambat : ${fmt(c.T)}\nAlfa          : ${fmt(c.A)}\nSakit         : ${fmt(c.S)}\nIzin           : ${fmt(c.I)}`,
+        content: `Hadir        : ${fmt(c.H)}\nTerlambat : ${fmt(c.T)}\nAlfa          : ${fmt(c.A)}\nSakit         : ${fmt(c.S)}\nIzin           : ${fmt(c.I)}`,
         rowSpan: weekMeta.rowSpan,
         styles: {
           halign: 'left',
           valign: 'middle',
-          fontSize: 6.8,
+          fontSize: 6.2,
           fillColor: [255, 255, 255],
           textColor: [15, 23, 42],
-          cellPadding: { top: 0.8, bottom: 0.8, left: 1.5, right: 1.5 },
+          cellPadding: { top: 0.6, bottom: 0.6, left: 1.4, right: 1.4 },
         },
       });
     }
@@ -1109,8 +1112,54 @@ function renderTeacherAttendancePage(
 
   const rightFinalY = (doc as AutoTableDoc).lastAutoTable?.finalY ?? tableStartY + 85;
 
-  // PETUGAS block below right mini-table
-  const petugasLabelY = Math.max(rightFinalY + 18, leftFinalY - 38);
+  // Monthly Totals Recap Box (Hadir, Terlambat, Alfa, Sakit, Izin)
+  autoTable(doc, {
+    startY: rightFinalY + 4,
+    margin: { left: 155, right: 10 },
+    head: [[{ content: 'REKAP BULAN INI', colSpan: 2, styles: { halign: 'center' } }]],
+    body: [
+      ['Hadir', String(monthlyTotals.H)],
+      ['Terlambat', String(monthlyTotals.T)],
+      ['Alfa', String(monthlyTotals.A)],
+      ['Sakit', String(monthlyTotals.S)],
+      ['Izin', String(monthlyTotals.I)],
+      [
+        { content: 'Total Tercatat', styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } },
+        {
+          content: String(totalMarked),
+          styles: { fontStyle: 'bold', fillColor: [241, 245, 249] },
+        },
+      ],
+    ],
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.4,
+      minCellHeight: 4.5,
+      cellPadding: { top: 0.6, bottom: 0.6, left: 1.4, right: 1.4 },
+      lineColor: [30, 41, 59],
+      lineWidth: 0.18,
+      fillColor: [255, 255, 255],
+      textColor: [15, 23, 42],
+    },
+    headStyles: {
+      fontSize: 7.5,
+      fontStyle: 'bold',
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      lineColor: [30, 41, 59],
+      lineWidth: 0.18,
+    },
+    columnStyles: {
+      0: { cellWidth: 31, halign: 'left' },
+      1: { cellWidth: 14, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  const rekapFinalY = (doc as AutoTableDoc).lastAutoTable?.finalY ?? rightFinalY + 34;
+
+  // PETUGAS block below right mini-table & monthly recap box
+  const petugasLabelY = Math.max(rekapFinalY + 10, leftFinalY - 34);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
@@ -1189,6 +1238,131 @@ export async function exportAllTeacherAttendanceToPdf(
 
   drawFooterOnAllPages(doc, state, 10);
   const filename = `Semua_Rekap_Absen_Guru_${getFileSafeSlug(state.schoolName)}_${monthKey}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
+export async function exportAllTeacherAttendanceSummaryToPdf(
+  state: ScheduleState,
+  monthKey: string
+): Promise<string> {
+  const activeTeachers = state.teachers
+    .filter((t) => t.code !== '00' || (state.targetWorkloads[t.code] ?? 0) > 0)
+    .sort((a, b) => a.code.localeCompare(b.code));
+
+  if (activeTeachers.length === 0) {
+    throw new Error('Tidak ada data guru untuk diekspor.');
+  }
+
+  const calendar = buildMonthAttendanceCalendar(monthKey, state.holidays);
+  const periodCols = getAttendancePeriodColumns(state.dailyTimeSlots, state.holidays);
+  const logoPng = await resolveSchoolLogoPng(state.schoolLogo);
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const kopBottomY = drawKopSurat(
+    doc,
+    state,
+    logoPng,
+    `REKAPITULASI TOTAL ABSEN GURU — ${calendar.monthName.toUpperCase()} ${calendar.year}`,
+    10
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Bulan ${calendar.monthName} ${calendar.year} · Total Hadir, Terlambat, Alfa, Sakit, Izin (dalam JP)`,
+    doc.internal.pageSize.getWidth() / 2,
+    kopBottomY + 4,
+    { align: 'center' }
+  );
+  const headerBottomY = kopBottomY + 7.5;
+
+  let grandH = 0;
+  let grandT = 0;
+  let grandA = 0;
+  let grandS = 0;
+  let grandI = 0;
+  let grandSchedule = 0;
+
+  const bodyRows: RowInput[] = activeTeachers.map((teacher, idx) => {
+    const marks = state.teacherAttendance?.[monthKey]?.[teacher.code]?.marks ?? {};
+    const counts = computeAttendanceCountsForRows(calendar.rows, marks, periodCols);
+    const schedHours = computeTeacherScheduleBlocks(state, teacher.code).totalHours;
+    const total = counts.H + counts.T + counts.A + counts.S + counts.I;
+
+    grandH += counts.H;
+    grandT += counts.T;
+    grandA += counts.A;
+    grandS += counts.S;
+    grandI += counts.I;
+    grandSchedule += schedHours;
+
+    return [
+      String(idx + 1),
+      teacher.code,
+      teacher.name,
+      teacher.subjectName,
+      String(schedHours),
+      String(counts.H),
+      String(counts.T),
+      String(counts.A),
+      String(counts.S),
+      String(counts.I),
+      String(total),
+    ];
+  });
+
+  const grandTotal = grandH + grandT + grandA + grandS + grandI;
+  bodyRows.push([
+    { content: 'TOTAL KESELURUHAN', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold', fillColor: [241, 245, 249] } },
+    { content: String(grandSchedule), styles: { halign: 'center', fontStyle: 'bold', fillColor: [241, 245, 249] } },
+    { content: String(grandH), styles: { halign: 'center', fontStyle: 'bold', fillColor: [236, 253, 245], textColor: [6, 95, 70] } },
+    { content: String(grandT), styles: { halign: 'center', fontStyle: 'bold', fillColor: [255, 251, 235] } },
+    { content: String(grandA), styles: { halign: 'center', fontStyle: 'bold', fillColor: [255, 241, 242] } },
+    { content: String(grandS), styles: { halign: 'center', fontStyle: 'bold', fillColor: [240, 249, 255] } },
+    { content: String(grandI), styles: { halign: 'center', fontStyle: 'bold', fillColor: [248, 250, 252] } },
+    { content: String(grandTotal), styles: { halign: 'center', fontStyle: 'bold', fillColor: [241, 245, 249] } },
+  ]);
+
+  autoTable(doc, {
+    startY: headerBottomY,
+    margin: { left: 10, right: 10, bottom: 16 },
+    head: [['No', 'Kode', 'Nama Guru', 'Mata Pelajaran', 'JP/Mgg', 'Hadir', 'Telat', 'Alfa', 'Sakit', 'Izin', 'Total']],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.4,
+      cellPadding: 1.4,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.18,
+      textColor: [15, 23, 42],
+    },
+    headStyles: {
+      fillColor: [11, 107, 58],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      halign: 'center',
+      fontSize: 7.5,
+    },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+      2: { cellWidth: 48, halign: 'left' },
+      3: { cellWidth: 38, halign: 'left' },
+      4: { cellWidth: 14, halign: 'center' },
+      5: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+      6: { cellWidth: 11, halign: 'center' },
+      7: { cellWidth: 11, halign: 'center' },
+      8: { cellWidth: 11, halign: 'center' },
+      9: { cellWidth: 11, halign: 'center' },
+      10: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
+    },
+  });
+
+  drawFooterOnAllPages(doc, state, 10);
+  const filename = `Rekap_Total_Absen_Guru_${getFileSafeSlug(state.schoolName)}_${monthKey}.pdf`;
   doc.save(filename);
   return filename;
 }
